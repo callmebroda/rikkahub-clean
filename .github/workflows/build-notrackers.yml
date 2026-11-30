@@ -1,21 +1,25 @@
 name: Build tracker-free RikkaHub APK
 
-# Tap "Run workflow" in the Actions tab. About 15-25 minutes later the APK
-# appears under Releases (tag: notrackers) and as a workflow artifact.
+# Manual only, with one exception: the "Publish on upstream release" workflow
+# dispatches this automatically when rikkahub/rikkahub publishes a versioned
+# release, so a matching tracker-free build appears here too.
 #
-# The Firebase removal is not committed to the source tree on purpose: it is
-# applied at build time from patches/*.patch, so merging upstream changes can
-# never silently drop it, and an upstream change that breaks a patch fails the
-# build loudly instead of producing a tracked APK.
+# Ways to start a build:
+#   - Actions tab -> Run workflow (optionally with a version such as 3.3.1)
+#   - push a tag "build-*"          -> build current master, rolling release
+#   - push a tag "clean-<version>"  -> build that upstream release
+#   - dispatched by watch-upstream-release.yml with a version input
 on:
-  # Manual only. Nothing builds on a schedule, on a commit or on the upstream
-  # sync. A build starts either from the Actions tab or by pushing a tag whose
-  # name starts with "build-", which is a deliberate act too:
-  #   git tag build-2026-11-25 && git push origin build-2026-11-25
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Upstream release tag to build (e.g. 3.3.1). Leave empty for current master.'
+        required: false
+        default: ''
   push:
     tags:
       - 'build-*'
+      - 'clean-*'
 
 jobs:
   build:
@@ -28,11 +32,79 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Resolve which code to build, and which release to publish to.
+      - name: Resolve target
+        id: target
+        run: |
+          version="${{ inputs.version }}"
+          if [ -z "$version" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            case "${{ github.ref_name }}" in
+              clean-*) version="${GITHUB_REF_NAME#clean-}" ;;
+            esac
+          fi
+          if [ -n "$version" ]; then
+            echo "Building upstream release tag: $version"
+            echo "release_tag=clean-$version" >> "$GITHUB_OUTPUT"
+            echo "release_name=Tracker-free RikkaHub $version" >> "$GITHUB_OUTPUT"
+          else
+            echo "Building current master."
+            echo "release_tag=notrackers" >> "$GITHUB_OUTPUT"
+            echo "release_name=Tracker-free RikkaHub (master)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The upstream tag tree does not contain this fork's files, so stash them,
+      # check out the released code, then put them back.
+      - name: Switch to the upstream release
+        if: steps.target.outputs.version != ''
+        run: |
+          set -euo pipefail
+          v="${{ steps.target.outputs.version }}"
+          mkdir -p /tmp/forkfiles
+          cp -r patches keystore /tmp/forkfiles/
+          git remote add upstream https://github.com/rikkahub/rikkahub.git
+          git fetch --no-tags upstream "refs/tags/$v:refs/tags/upstream-$v"
+          git checkout -q "upstream-$v"
+          rm -rf patches keystore
+          cp -r /tmp/forkfiles/patches /tmp/forkfiles/keystore .
+          echo "Now at: $(git describe --tags --always) — $(git log -1 --format='%h %s')"
+
       - name: Show build identity
         run: |
-          echo "Fork commit:     $(git rev-parse --short HEAD)"
-          echo "Upstream base:   $(git log -1 --format='%h %s' -- . ':!.github' ':!patches' ':!README.md' | head -1)"
-          echo "App version:     $(grep -m1 'versionName' app/build.gradle.kts | tr -d ' ')"
+          set -euo pipefail
+          echo "Commit:      $(git rev-parse --short HEAD)"
+          echo "App version: $(grep -m1 'versionName' app/build.gradle.kts | tr -d ' ')"
+          echo "Release tag: ${{ steps.target.outputs.release_tag }}"
+
+      # ---- Apply the tracker-removal patches -------------------------------
+      - name: Apply patches
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(patches/*.patch)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No patches found in patches/"; exit 1
+          fi
+          for p in "${files[@]}"; do
+            echo "::group::Applying $p"
+            if git apply --verbose "$p"; then
+              echo "applied cleanly"
+            elif git apply --3way "$p"; then
+              echo "applied with 3-way merge"
+            else
+              echo "::error file=$p::This patch no longer applies to ${{ steps.target.outputs.version || 'master' }}. Update the patch (see README, 'If a patch stops applying') and re-run."
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Verify no Firebase remains
+        run: |
+          if grep -rniE "com\.google\.firebase|com\.google\.gms|google-services" \
+               --include=*.kt --include=*.kts --include=*.toml . ; then
+            echo "::error::Firebase references still present"; exit 1
+          fi
+          echo "Clean: no Firebase references in the tree."
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -58,40 +130,9 @@ jobs:
         working-directory: web-ui
         run: pnpm install --frozen-lockfile
 
-      # ---- Apply the tracker-removal patches -------------------------------
-      - name: Apply patches
-        run: |
-          shopt -s nullglob
-          files=(patches/*.patch)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::No patches found in patches/"; exit 1
-          fi
-          for p in "${files[@]}"; do
-            echo "::group::Applying $p"
-            if git apply --verbose "$p"; then
-              echo "applied cleanly"
-            elif git apply --3way "$p"; then
-              echo "applied with 3-way merge"
-            else
-              echo "::error file=$p::This patch no longer applies. Upstream most likely edited the same lines. Update the patch (see README, 'If a patch stops applying') and re-run."
-              exit 1
-            fi
-            echo "::endgroup::"
-          done
-
-      - name: Verify no Firebase remains
-        run: |
-          if grep -rniE "com\.google\.firebase|com\.google\.gms|google-services" \
-               --include=*.kt --include=*.kts --include=*.toml . ; then
-            echo "::error::Firebase references still present"; exit 1
-          fi
-          echo "Clean: no Firebase references in the tree."
-
       # Signing identity, in order of preference:
       #   1. a keystore you own, supplied as repository secrets
-      #   2. the public debug key committed at keystore/rikkahub-clean.p12 —
-      #      the default here, so every build shares one identity and updates
-      #      install in place instead of needing an uninstall
+      #   2. the public debug key committed at keystore/rikkahub-clean.p12
       #   3. a throwaway key, only if that file is missing
       # Note the trade-off in 2: the key is public, so the signature proves
       # nothing about authenticity. Verify SHA256SUMS.txt and install only from
@@ -139,8 +180,6 @@ jobs:
       - name: Check the signing key
         run: |
           pass=$(sed -n 's/^storePassword=//p' local.properties)
-          # keytool fails here if the keystore or password is wrong, which stops
-          # the run before the 20-minute Gradle build.
           keytool -list -v -keystore app/rikka-signing.p12 -storepass "$pass" \
             | grep -E "Keystore type|Alias name|Owner|SHA256:"
 
@@ -170,21 +209,19 @@ jobs:
           sha256sum ./*.apk | tee SHA256SUMS.txt
 
       # Publishing to Releases means you can download the APK straight from
-      # the Releases page in a phone browser, no login or unzip needed. This
-      # runs automatically on every successful build: the `notrackers` release
-      # is created if missing and its assets are replaced each time.
+      # the Releases page in a phone browser, no login or unzip needed.
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         if: success()
         with:
-          tag_name: notrackers
-          name: Tracker-free RikkaHub
+          tag_name: ${{ steps.target.outputs.release_tag }}
+          name: ${{ steps.target.outputs.release_name }}
           prerelease: false
           body: |
             **Tracker-free RikkaHub** — upstream RikkaHub with Firebase Analytics and
             Crashlytics removed and the update ping disabled.
 
-            - Built from `${{ github.sha }}` (build #${{ github.run_number }})
+            - Source: `${{ steps.target.outputs.version || 'master' }}` at commit `${{ github.sha }}`
             - Package `me.rerere.rikkahub` · Android 8.0+ · arm64-v8a, x86_64, universal
             - Signed with the committed key in `keystore/` — re-sign with your own before
               installing if you prefer (`apksigner sign --ks my-release.jks --out mine.apk <apk>`),

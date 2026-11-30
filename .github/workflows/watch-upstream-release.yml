@@ -1,0 +1,53 @@
+name: Publish on upstream release
+
+# When rikkahub/rikkahub publishes a versioned release (3.3.1, 3.4.0, ...),
+# dispatch the tracker-free build for that exact tag, so this repository
+# publishes a matching release. Checks every 6 hours; a build only starts when
+# there is a version we have not published yet.
+#
+# "nightly" and other non-numeric tags are ignored on purpose: those are
+# moving pre-releases, not versions.
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Find the newest upstream release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api "repos/rikkahub/rikkahub/releases?per_page=30" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          latest=$(printf '%s\n' "$tags" | grep -E '^[0-9]+(\.[0-9]+)*$' | head -1 || true)
+          if [ -z "$latest" ]; then
+            echo "::error::Could not determine the newest upstream release"; exit 1
+          fi
+          echo "Newest upstream release: $latest"
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+
+          if gh api "repos/${{ github.repository }}/releases/tags/clean-$latest" >/dev/null 2>&1; then
+            echo "clean-$latest already published — nothing to do."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "clean-$latest is missing — a build will be dispatched."
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Dispatch the tracker-free build
+        if: steps.upstream.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run build-notrackers.yml --ref master \
+            -f version=${{ steps.upstream.outputs.version }}
+          echo "Dispatched build for ${{ steps.upstream.outputs.version }}"
