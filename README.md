@@ -44,7 +44,7 @@ exact upstream base of any build is visible in
 | Crash reporting | `firebase-crashlytics`, enabled by default with no in-app opt-out | **Removed** |
 | Build requirement | `app/google-services.json` must exist (upstream CI writes it from a secret) | **Not needed** — a plain clone builds |
 | Version check | `GET https://updates.rikka-ai.com/` on first launch, sending `RikkaHub <version> #<versionCode>` in the User-Agent | **Disabled** — the app never contacts that host |
-| Signing | Upstream release key | Fresh RSA-4096 key generated inside CI on every run |
+| Signing | Upstream release key | A key you supply as a repository secret, or a throwaway RSA-4096 key generated inside CI. Never a key stored in this repo — see [Signing the APK](#signing-the-apk) |
 
 ### Files the patches touch
 
@@ -116,21 +116,82 @@ only because a build was asked for:
 1. Checkout, JDK 21, Node 22, pnpm 11, `pnpm install` in `web-ui/` (the `:web` module builds a
    React SPA during `preBuild`).
 2. Apply `patches/*.patch`, then verify no Firebase reference remains.
-3. Generate a throwaway RSA-4096 signing key and write `local.properties`.
+3. Prepare the signing key: use the keystore in `KEYSTORE_B64` if that secret exists, otherwise
+   generate a throwaway RSA-4096 key for this run only. Either way `local.properties` is written
+   from it and the passwords are redacted in the log.
 4. `./gradlew assembleGithubRelease` — arm64-v8a, x86_64 and a universal APK.
-5. Upload the APKs as a workflow artifact and publish them to the `notrackers` release.
+5. Generate `SHA256SUMS.txt`, upload the APKs as a workflow artifact, and publish them to the
+   `notrackers` release automatically.
 
-No repository secrets are needed. One build uses roughly 20-30 runner-minutes. (For the record,
+No repository secrets are required — they only upgrade signing from "throwaway key per build" to
+"your own key". One build uses roughly 20-30 runner-minutes. (For the record,
 GitHub does not meter Actions minutes on public repositories — the monthly allowance applies to
 private ones — but keeping builds manual is still the right default here: an APK only appears
 when it is actually wanted.)
 
 ### Installing and updating
 
-Every run generates a new signing key, so a newer build cannot be installed over an older one.
-Uninstall the previous copy first. If you want in-place updates, add your own keystore as a
-base64 repository secret and change the "Generate signing key" step to decode it instead of
-creating a new key.
+The release is published automatically by every successful build: the `notrackers` release is
+created if it does not exist, and its assets are replaced on each run, together with a
+`SHA256SUMS.txt`. There is nothing to do by hand.
+
+Because the APK is not signed with a key you own unless you set one up (below), a newer build
+will not install over an older one — uninstall the previous copy first, or re-sign.
+
+## Signing the APK
+
+**Every APK here is signed with a throwaway key generated inside CI at build time.** That is
+deliberate: no private key lives in this repository, so nobody who gets access to it can publish
+an update your phone would accept as coming from the same app. The cost is that each build is a
+different identity, so builds do not upgrade over each other.
+
+Two ways to fix that, pick one.
+
+### 1. Re-sign the download with your own key
+
+You need `apksigner` (Android SDK build-tools) or the open-source `uber-apk-signer` JAR, and a
+computer — re-signing on a phone is not practical.
+
+```sh
+# create a key once, and keep it safe: it becomes the key that can update your install
+keytool -genkeypair -v -keystore my-release.jks -alias mine \
+  -keyalg RSA -keysize 4096 -validity 10000
+
+# re-sign a downloaded APK (this replaces the CI signature)
+apksigner sign --ks my-release.jks --out rikkahub-signed.apk app-github-universal-release.apk
+
+# confirm the result
+apksigner verify --print-certs rikkahub-signed.apk
+```
+
+Install `rikkahub-signed.apk`. Uninstall any earlier copy first, since the signature changed.
+From then on, re-sign each new release with the same `my-release.jks` and it installs straight
+over the previous one.
+
+### 2. Let CI sign with your key (no computer needed after setup)
+
+Add three repository secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_B64` | your keystore, base64-encoded: `base64 -w0 my-release.jks` |
+| `KEYSTORE_PASS` | the keystore password |
+| `KEYSTORE_ALIAS` | the key alias inside it |
+
+When `KEYSTORE_B64` is present the build uses it; when it is absent the build falls back to a
+throwaway key. Nothing breaks either way, so you can add or remove the secrets at any time. With
+them in place, every build shares one signing identity and updates install in place.
+
+Keep the keystore and its password backed up somewhere you control. If you lose them you cannot
+update the app in place any more, only uninstall and start again.
+
+### Verify what you downloaded
+
+Each release attaches `SHA256SUMS.txt`:
+
+```sh
+sha256sum -c SHA256SUMS.txt
+```
 
 ## Licence and modification notice (AGPL-3.0)
 

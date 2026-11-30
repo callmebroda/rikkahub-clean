@@ -87,24 +87,41 @@ jobs:
           fi
           echo "Clean: no Firebase references in the tree."
 
-      # A fresh signing key is generated for every run, so this build cannot
-      # be replaced in place by an APK signed by anyone else. Consequence:
-      # uninstall the old copy before installing a newer build.
-      - name: Generate signing key
+      # Signing identity, in order of preference:
+      #   1. a keystore you own, supplied as repository secrets (stable key, so
+      #      new builds install straight over old ones)
+      #   2. a throwaway key generated here, used only for this run
+      # Either way no private key is stored in the repository.
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
         run: |
-          keytool -genkeypair -v \
-            -keystore app/rikka-notrackers.keystore \
-            -alias rikka-notrackers \
-            -keyalg RSA -keysize 4096 -validity 10000 \
-            -storepass rikkahub-notrackers \
-            -keypass rikkahub-notrackers \
-            -dname "CN=RikkaHub tracker-free, O=Personal build, C=IN"
-          cat > local.properties <<'EOF'
-          storeFile=${{ github.workspace }}/app/rikka-notrackers.keystore
-          storePassword=rikkahub-notrackers
-          keyAlias=rikka-notrackers
-          keyPassword=rikkahub-notrackers
-          EOF
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            echo "Signing with the keystore supplied in repository secrets."
+            printf '%s' "$KEYSTORE_B64" | base64 -d > app/rikka-notrackers.keystore
+            store_pass="$KEYSTORE_PASS"
+            key_alias="$KEYSTORE_ALIAS"
+          else
+            echo "No KEYSTORE_B64 secret set: generating a throwaway key for this run only."
+            store_pass="rikkahub-notrackers"
+            key_alias="rikka-notrackers"
+            keytool -genkeypair -v \
+              -keystore app/rikka-notrackers.keystore \
+              -alias "$key_alias" \
+              -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$store_pass" \
+              -keypass "$store_pass" \
+              -dname "CN=RikkaHub tracker-free, O=Personal build, C=IN"
+          fi
+          {
+            echo "storeFile=${{ github.workspace }}/app/rikka-notrackers.keystore"
+            echo "storePassword=$store_pass"
+            echo "keyAlias=$key_alias"
+            echo "keyPassword=$store_pass"
+          } > local.properties
+          sed 's/^storePassword=.*/storePassword=<redacted>/; s/^keyPassword=.*/keyPassword=<redacted>/' local.properties
 
       - name: Gradle cache
         uses: actions/cache@v4
@@ -126,8 +143,15 @@ jobs:
           path: app/build/outputs/apk/github/release/*.apk
           retention-days: 30
 
+      - name: Generate checksums
+        run: |
+          cd app/build/outputs/apk/github/release
+          sha256sum ./*.apk | tee SHA256SUMS.txt
+
       # Publishing to Releases means you can download the APK straight from
-      # the Releases page in a phone browser, no login or unzip needed.
+      # the Releases page in a phone browser, no login or unzip needed. This
+      # runs automatically on every successful build: the `notrackers` release
+      # is created if missing and its assets are replaced each time.
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         if: success()
@@ -136,9 +160,27 @@ jobs:
           name: Tracker-free RikkaHub
           prerelease: true
           body: |
-            Built from `${{ github.sha }}` with Firebase Analytics and
+            **Tracker-free RikkaHub** — upstream RikkaHub with Google Firebase Analytics and
             Crashlytics removed and the update ping disabled.
 
-            Install on Android 8.0+ (arm64 or x86_64). Uninstall any previous
-            build of this fork first — each run is signed with a new key.
-          files: app/build/outputs/apk/github/release/*.apk
+            - Built from commit `${{ github.sha }}` (build #${{ github.run_number }})
+            - Package `me.rerere.rikkahub` · Android 8.0+ · arm64-v8a, x86_64, universal
+            - `SHA256SUMS.txt` is attached — verify your download with
+              `sha256sum -c SHA256SUMS.txt`
+
+            ### Sign this APK with your own key before installing
+
+            These builds are signed with a throwaway key generated inside CI, so no key is kept
+            here and nobody can push an update into your install. To use a key you control:
+
+            1. Re-sign the download:
+               `apksigner sign --ks my-release.jks --out rikkahub-signed.apk app-github-universal-release.apk`
+            2. Install `rikkahub-signed.apk`. Uninstall any earlier copy first, because the
+               signature changes.
+
+            Creating the keystore, verifying signatures and the no-computer alternative (a
+            keystore secret that makes CI sign every build with your key):
+            https://github.com/callmebroda/rikkahub-clean#signing-the-apk
+          files: |
+            app/build/outputs/apk/github/release/*.apk
+            app/build/outputs/apk/github/release/SHA256SUMS.txt
