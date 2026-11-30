@@ -26,8 +26,9 @@
   to the code; it is applied from [`patches/`](patches/) at build time, so upstream updates can
   never silently undo it.
 - No feature work happens here. If you want new features, they come from upstream.
-- **Building is manual.** The only automatic job is the upstream sync, which merges code and
-  checks the patches — it never runs a Gradle build.
+- **Builds are tied to upstream releases, not to commits.** A versioned upstream release
+  triggers one build here automatically; nothing builds on a normal commit, on a schedule of its
+  own, or from the daily code sync.
 - `README_ZH_CN.md` and `README_ZH_TW.md` are untouched upstream files and still describe the
   official app. This English README is the accurate description of this build.
 
@@ -105,23 +106,48 @@ git add -A && git commit -m "patches: update for upstream <commit>" && git push
 The two patches touch disjoint files, so regenerating one at a time with a clean tree keeps the
 other intact. Then re-run the build workflow.
 
+## When upstream publishes a release
+
+[`watch-upstream-release.yml`](.github/workflows/watch-upstream-release.yml) runs every 6 hours
+and looks for the newest **versioned** release in `rikkahub/rikkahub` (3.3.1, 3.4.0, … — the
+moving `nightly` tag and drafts are ignored). If this repository has no release tagged
+`clean-<version>` yet, it dispatches a build for that exact upstream tag, and the resulting
+release appears here as `Tracker-free RikkaHub <version>` with the APKs and checksums.
+
+So each upstream release produces one matching clean release here, built from the released code
+rather than from whatever `master` happens to be at that moment. If the patches do not fit that
+tag, the build fails at the patch step and nothing is published.
+
+Running it by hand (**Actions → Publish on upstream release → Run workflow**) is safe: it does
+nothing if the newest release is already published.
+
 ## How a build is produced
 
-[`build-notrackers.yml`](.github/workflows/build-notrackers.yml) — **manual only, never scheduled,
-never triggered by the upstream sync or by a normal commit.** A build starts when someone taps
-*Run workflow*, or when a tag named `build-*` is pushed (`git tag build-2026-11-25 && git push
-origin build-2026-11-25`), which is just another deliberate way to ask for one. An APK exists
-only because a build was asked for:
+[`build-notrackers.yml`](.github/workflows/build-notrackers.yml). Four ways a build starts:
 
-1. Checkout, JDK 21, Node 22, pnpm 11, `pnpm install` in `web-ui/` (the `:web` module builds a
-   React SPA during `preBuild`).
-2. Apply `patches/*.patch`, then verify no Firebase reference remains.
-3. Prepare the signing key: the keystore in `KEYSTORE_B64` if that secret exists, otherwise the
+| Trigger | Builds | Publishes to |
+|---|---|---|
+| An upstream versioned release (automatic, see below) | the upstream release tag | release `clean-<version>` |
+| Push a tag `clean-<version>` | that upstream release tag | release `clean-<version>` |
+| Push a tag `build-*` | current `master` | the rolling `notrackers` release |
+| **Run workflow**, with an optional version input | that tag, or `master` | `clean-<version>` or `notrackers` |
+
+A normal commit never starts a build, and neither does the upstream *commit* sync — only a
+versioned upstream release does.
+
+1. Resolve the target, and for a release build check out the upstream tag (this fork's `patches/`
+   and `keystore/` are stashed and restored around the checkout, since the upstream tree has
+   neither).
+2. Apply `patches/*.patch`, then verify no Firebase reference remains — before any toolchain
+   setup, so a stale patch costs a minute, not a build.
+3. JDK 21, Node 22, pnpm 11, `pnpm install` in `web-ui/` (the `:web` module builds a React SPA
+   during `preBuild`).
+4. Prepare the signing key: the keystore in `KEYSTORE_B64` if that secret exists, otherwise the
    committed `keystore/rikkahub-clean.p12`, otherwise a throwaway key. The key is checked with
    `keytool` before the build so a bad keystore fails in seconds, not after 20 minutes.
-4. `./gradlew assembleGithubRelease` — arm64-v8a, x86_64 and a universal APK.
-5. Generate `SHA256SUMS.txt`, upload the APKs as a workflow artifact, and publish them to the
-   `notrackers` release automatically.
+5. `./gradlew assembleGithubRelease` — arm64-v8a, x86_64 and a universal APK.
+6. Generate `SHA256SUMS.txt`, upload the APKs as a workflow artifact, and publish them to the
+   matching release automatically.
 
 No repository secrets are required — they only replace the committed public key with a private one
 you control. One build uses roughly 20-30 runner-minutes. (For the record,
@@ -131,9 +157,10 @@ when it is actually wanted.)
 
 ### Installing and updating
 
-The release is published automatically by every successful build: the `notrackers` release is
-created if it does not exist, and its assets are replaced on each run, together with a
-`SHA256SUMS.txt`. There is nothing to do by hand.
+The release is published automatically by every successful build. Versioned builds go to
+`clean-<version>` releases (for example `clean-3.3.1`), each with its APKs and a
+`SHA256SUMS.txt`; builds of `master` go to the rolling `notrackers` release, whose assets are
+replaced each run. There is nothing to do by hand.
 
 Every build is signed with the same committed key (below), so a newer APK installs straight over
 the previous one — no uninstall, no data loss. The one exception is the first install after
