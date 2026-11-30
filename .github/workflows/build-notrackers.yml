@@ -88,27 +88,37 @@ jobs:
           echo "Clean: no Firebase references in the tree."
 
       # Signing identity, in order of preference:
-      #   1. a keystore you own, supplied as repository secrets (stable key, so
-      #      new builds install straight over old ones)
-      #   2. a throwaway key generated here, used only for this run
-      # Either way no private key is stored in the repository.
+      #   1. a keystore you own, supplied as repository secrets
+      #   2. the public debug key committed at keystore/rikkahub-clean.p12 —
+      #      the default here, so every build shares one identity and updates
+      #      install in place instead of needing an uninstall
+      #   3. a throwaway key, only if that file is missing
+      # Note the trade-off in 2: the key is public, so the signature proves
+      # nothing about authenticity. Verify SHA256SUMS.txt and install only from
+      # this repository's Releases.
       - name: Prepare signing key
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
         run: |
+          ks=app/rikka-signing.p12
           if [ -n "${KEYSTORE_B64:-}" ]; then
             echo "Signing with the keystore supplied in repository secrets."
-            printf '%s' "$KEYSTORE_B64" | base64 -d > app/rikka-notrackers.keystore
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$ks"
             store_pass="$KEYSTORE_PASS"
             key_alias="$KEYSTORE_ALIAS"
+          elif [ -f keystore/rikkahub-clean.p12 ]; then
+            echo "Signing with the committed public debug key (keystore/rikkahub-clean.p12)."
+            cp keystore/rikkahub-clean.p12 "$ks"
+            store_pass="rikkahub-clean"
+            key_alias="rikkahub-clean"
           else
-            echo "No KEYSTORE_B64 secret set: generating a throwaway key for this run only."
-            store_pass="rikkahub-notrackers"
-            key_alias="rikka-notrackers"
+            echo "::warning::No keystore found: generating a throwaway key, updates will need an uninstall."
+            store_pass="rikkahub-throwaway"
+            key_alias="rikkahub-throwaway"
             keytool -genkeypair -v \
-              -keystore app/rikka-notrackers.keystore \
+              -keystore "$ks" \
               -alias "$key_alias" \
               -keyalg RSA -keysize 4096 -validity 10000 \
               -storepass "$store_pass" \
@@ -116,12 +126,23 @@ jobs:
               -dname "CN=RikkaHub tracker-free, O=Personal build, C=IN"
           fi
           {
-            echo "storeFile=${{ github.workspace }}/app/rikka-notrackers.keystore"
+            echo "storeFile=${{ github.workspace }}/$ks"
             echo "storePassword=$store_pass"
             echo "keyAlias=$key_alias"
             echo "keyPassword=$store_pass"
           } > local.properties
           sed 's/^storePassword=.*/storePassword=<redacted>/; s/^keyPassword=.*/keyPassword=<redacted>/' local.properties
+
+      # Fails in seconds, not after a 20-minute build, if the keystore is
+      # unusable — and prints the signer fingerprint people can check against
+      # their installed app.
+      - name: Check the signing key
+        run: |
+          pass=$(sed -n 's/^storePassword=//p' local.properties)
+          # keytool fails here if the keystore or password is wrong, which stops
+          # the run before the 20-minute Gradle build.
+          keytool -list -v -keystore app/rikka-signing.p12 -storepass "$pass" \
+            | grep -E "Keystore type|Alias name|Owner|SHA256:"
 
       - name: Gradle cache
         uses: actions/cache@v4
@@ -168,18 +189,24 @@ jobs:
             - `SHA256SUMS.txt` is attached — verify your download with
               `sha256sum -c SHA256SUMS.txt`
 
-            ### Sign this APK with your own key before installing
+            ### About the signature — read this before installing
 
-            These builds are signed with a throwaway key generated inside CI, so no key is kept
-            here and nobody can push an update into your install. To use a key you control:
+            These APKs are signed with the **public debug key committed to this repository**
+            (`keystore/rikkahub-clean.p12`). Every build uses the same key, so a new build
+            installs straight over the previous one without an uninstall.
 
-            1. Re-sign the download:
-               `apksigner sign --ks my-release.jks --out rikkahub-signed.apk app-github-universal-release.apk`
-            2. Install `rikkahub-signed.apk`. Uninstall any earlier copy first, because the
-               signature changes.
+            That key is public by design, which means the signature proves nothing about who
+            built the file — anyone can sign an APK with it. What you can rely on:
 
-            Creating the keystore, verifying signatures and the no-computer alternative (a
-            keystore secret that makes CI sign every build with your key):
+            1. Install only from this repository's Releases, never from a mirror or a DMCA
+               clone.
+            2. Check the download against `SHA256SUMS.txt`: `sha256sum -c SHA256SUMS.txt`.
+            3. Optionally confirm the signer of the installed app is
+               `CN=RikkaHub clean (debug key)`.
+
+            If you want a signature that actually means something, re-sign the APK with your own
+            key (`apksigner sign --ks my-release.jks --out mine.apk <apk>`) or make CI use your
+            key through repository secrets — both are documented here:
             https://github.com/callmebroda/rikkahub-clean#signing-the-apk
           files: |
             app/build/outputs/apk/github/release/*.apk
