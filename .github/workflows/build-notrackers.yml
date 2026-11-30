@@ -179,35 +179,19 @@ jobs:
         with:
           tag_name: notrackers
           name: Tracker-free RikkaHub
-          prerelease: true
+          prerelease: false
           body: |
-            **Tracker-free RikkaHub** — upstream RikkaHub with Google Firebase Analytics and
+            **Tracker-free RikkaHub** — upstream RikkaHub with Firebase Analytics and
             Crashlytics removed and the update ping disabled.
 
-            - Built from commit `${{ github.sha }}` (build #${{ github.run_number }})
+            - Built from `${{ github.sha }}` (build #${{ github.run_number }})
             - Package `me.rerere.rikkahub` · Android 8.0+ · arm64-v8a, x86_64, universal
-            - `SHA256SUMS.txt` is attached — verify your download with
-              `sha256sum -c SHA256SUMS.txt`
+            - Signed with the committed key in `keystore/` — re-sign with your own before
+              installing if you prefer (`apksigner sign --ks my-release.jks --out mine.apk <apk>`),
+              and uninstall the previous copy once, since the signature changes
+            - Check the download with `sha256sum -c SHA256SUMS.txt`
 
-            ### About the signature — read this before installing
-
-            These APKs are signed with the **public debug key committed to this repository**
-            (`keystore/rikkahub-clean.p12`). Every build uses the same key, so a new build
-            installs straight over the previous one without an uninstall.
-
-            That key is public by design, which means the signature proves nothing about who
-            built the file — anyone can sign an APK with it. What you can rely on:
-
-            1. Install only from this repository's Releases, never from a mirror or a DMCA
-               clone.
-            2. Check the download against `SHA256SUMS.txt`: `sha256sum -c SHA256SUMS.txt`.
-            3. Optionally confirm the signer of the installed app is
-               `CN=RikkaHub clean (debug key)`.
-
-            If you want a signature that actually means something, re-sign the APK with your own
-            key (`apksigner sign --ks my-release.jks --out mine.apk <apk>`) or make CI use your
-            key through repository secrets — both are documented here:
-            https://github.com/callmebroda/rikkahub-clean#signing-the-apk
+            Not the official app. Issues here, not upstream.
           files: |
             app/build/outputs/apk/github/release/*.apk
             app/build/outputs/apk/github/release/SHA256SUMS.txt
