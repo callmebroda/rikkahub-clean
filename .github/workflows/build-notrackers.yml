@@ -100,11 +100,18 @@ jobs:
 
       - name: Verify no Firebase remains
         run: |
-          if grep -rniE "com\.google\.firebase|com\.google\.gms|google-services" \
+          set -euo pipefail
+          if grep -rniE "com\.google\.firebase|com\.google\.gms" \
                --include=*.kt --include=*.kts --include=*.toml . ; then
-            echo "::error::Firebase references still present"; exit 1
+            echo "::error::Firebase dependency or import still present"; exit 1
           fi
-          echo "Clean: no Firebase references in the tree."
+          # The google-services plugin must be gone from the build scripts. The
+          # leftover "google-services = <version>" line under [versions] is inert
+          # and is kept on purpose, so the patch survives upstream version bumps.
+          if grep -rn "google-services" --include=*.kts . ; then
+            echo "::error::google-services plugin is still wired into the build"; exit 1
+          fi
+          echo "Clean: no Firebase dependency, plugin or import remains."
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4

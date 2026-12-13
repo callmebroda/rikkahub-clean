@@ -1,20 +1,5 @@
-From dad8a3f9454aadd7d5e1a5a79d5ba650a2ed5a76 Mon Sep 17 00:00:00 2001
-From: patch <p@x>
-Date: Tue, 24 Nov 2026 11:16:41 +0000
-Subject: [PATCH] Remove Firebase Analytics and Crashlytics; build without
- google-services.json
-
----
- app/build.gradle.kts                                  |  7 -------
- app/src/main/java/me/rerere/rikkahub/di/AppModule.kt  | 11 -----------
- .../java/me/rerere/rikkahub/di/ViewModelModule.kt     |  1 -
- .../java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt   |  9 ---------
- build.gradle.kts                                      |  2 --
- gradle/libs.versions.toml                             |  8 --------
- 6 files changed, 38 deletions(-)
-
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index ce3f348..e9734d3 100644
+index 987b1d6f..4ca03c3c 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -9,8 +9,6 @@ plugins {
@@ -26,7 +11,7 @@ index ce3f348..e9734d3 100644
      alias(libs.plugins.baselineprofile)
  }
  
-@@ -220,11 +218,6 @@ dependencies {
+@@ -221,11 +219,6 @@ dependencies {
      implementation(libs.androidx.lifecycle.viewmodel.navigation3)
      implementation(libs.androidx.material3.adaptive.navigation3)
  
@@ -39,7 +24,7 @@ index ce3f348..e9734d3 100644
      implementation(libs.androidx.datastore.preferences)
  
 diff --git a/app/src/main/java/me/rerere/rikkahub/di/AppModule.kt b/app/src/main/java/me/rerere/rikkahub/di/AppModule.kt
-index 34394f8..68d6d5f 100644
+index b1f3f880..e13bd89f 100644
 --- a/app/src/main/java/me/rerere/rikkahub/di/AppModule.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/di/AppModule.kt
 @@ -1,8 +1,5 @@
@@ -67,10 +52,10 @@ index 34394f8..68d6d5f 100644
          SoundEffectPlayer(get())
      }
 diff --git a/app/src/main/java/me/rerere/rikkahub/di/ViewModelModule.kt b/app/src/main/java/me/rerere/rikkahub/di/ViewModelModule.kt
-index 62762b6..6b950ef 100644
+index c505b980..25b60131 100644
 --- a/app/src/main/java/me/rerere/rikkahub/di/ViewModelModule.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/di/ViewModelModule.kt
-@@ -37,7 +37,6 @@ val viewModelModule = module {
+@@ -40,7 +40,6 @@ val viewModelModule = module {
              settingsStore = get(),
              chatService = get(),
              updateChecker = get(),
@@ -79,18 +64,18 @@ index 62762b6..6b950ef 100644
              favoriteRepository = get(),
              backgroundShellManager = get(),
 diff --git a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
-index 5cc6507..392720a 100644
+index 11dd0001..3e717a8a 100644
 --- a/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatVM.kt
-@@ -12,7 +12,6 @@ import androidx.compose.ui.tooling.preview.Preview
+@@ -14,7 +14,6 @@ import androidx.compose.ui.tooling.preview.Preview
  import androidx.core.net.toUri
  import androidx.lifecycle.ViewModel
  import androidx.lifecycle.viewModelScope
 -import com.google.firebase.analytics.FirebaseAnalytics
- import kotlinx.coroutines.Job
- import kotlinx.coroutines.flow.SharedFlow
- import kotlinx.coroutines.flow.SharingStarted
-@@ -62,7 +61,6 @@ class ChatVM(
+ import kotlinx.coroutines.CompletableDeferred
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.FlowPreview
+@@ -75,7 +74,6 @@ class ChatVM(
      private val settingsStore: SettingsStore,
      private val chatService: ChatService,
      val updateChecker: UpdateChecker,
@@ -98,7 +83,7 @@ index 5cc6507..392720a 100644
      private val filesManager: FilesManager,
      private val favoriteRepository: FavoriteRepository,
      private val backgroundShellManager: BackgroundShellManager,
-@@ -245,15 +243,11 @@ class ChatVM(
+@@ -344,15 +342,11 @@ class ChatVM(
       */
      fun handleMessageSend(content: List<UIMessagePart>,answer: Boolean = true) {
          if (content.isEmptyInputMessage()) return
@@ -114,7 +99,7 @@ index 5cc6507..392720a 100644
          viewModelScope.launch {
              chatService.editMessage(_conversationId, messageId, parts)
          }
-@@ -286,7 +280,6 @@ class ChatVM(
+@@ -389,7 +383,6 @@ class ChatVM(
      }
  
      fun regenerateAtMessage(message: UIMessage) {
@@ -122,7 +107,7 @@ index 5cc6507..392720a 100644
          chatService.regenerateAtMessage(_conversationId, message.id)
      }
  
-@@ -295,7 +288,6 @@ class ChatVM(
+@@ -398,7 +391,6 @@ class ChatVM(
          approved: Boolean,
          reason: String = ""
      ) {
@@ -130,7 +115,7 @@ index 5cc6507..392720a 100644
          chatService.handleToolApproval(_conversationId, toolCallId, approved, reason)
      }
  
-@@ -303,7 +295,6 @@ class ChatVM(
+@@ -406,7 +398,6 @@ class ChatVM(
          toolCallId: String,
          answer: String,
      ) {
@@ -139,7 +124,7 @@ index 5cc6507..392720a 100644
      }
  
 diff --git a/build.gradle.kts b/build.gradle.kts
-index fb5ec8a..ebab776 100644
+index fb5ec8a2..ebab7760 100644
 --- a/build.gradle.kts
 +++ b/build.gradle.kts
 @@ -4,8 +4,6 @@ plugins {
@@ -152,20 +137,10 @@ index fb5ec8a..ebab776 100644
      alias(libs.plugins.baselineprofile) apply false
      alias(libs.plugins.spotless)
 diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
-index d8121b1..b347402 100644
+index f0e813cc..33118df4 100644
 --- a/gradle/libs.versions.toml
 +++ b/gradle/libs.versions.toml
-@@ -33,9 +33,6 @@ ksp = "2.3.10"
- paging = "3.5.3"
- huge-icons = "1.5"
- image-viewer = "1.1.0-alpha.7"
--google-services = "4.5.0"
--firebase-bom = "35.1.0"
--firebase-crashlytics = "3.0.8"
- jsoup = "1.23.2"
- zxing = "3.5.4"
- leakcanary = "2.14"
-@@ -136,9 +133,6 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
+@@ -136,9 +136,6 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
  kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinx-datetime" }
  huge-icons = { group = "com.github.rikkahub", name = "hugeicons-compose", version.ref = "huge-icons" }
  image-viewer = { group = "com.jvziyaoyao.scale", name = "image-viewer", version.ref = "image-viewer" }
@@ -175,7 +150,7 @@ index d8121b1..b347402 100644
  jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
  zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
  leakcanary-android = { module = "com.squareup.leakcanary:leakcanary-android", version.ref = "leakcanary" }
-@@ -194,8 +188,6 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
+@@ -194,8 +191,6 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
  kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
  android-library = { id = "com.android.library", version.ref = "agp" }
  ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
@@ -184,6 +159,3 @@ index d8121b1..b347402 100644
  android-test = { id = "com.android.test", version.ref = "agp" }
  baselineprofile = { id = "androidx.baselineprofile", version.ref = "baselineprofile" }
  spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
--- 
-2.39.5
-

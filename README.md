@@ -51,7 +51,7 @@ exact upstream base of any build is visible in
 
 | Patch | Files | Change |
 |---|---|---|
-| `patches/0001-remove-firebase.patch` | `gradle/libs.versions.toml`, `build.gradle.kts`, `app/build.gradle.kts`, `di/AppModule.kt`, `di/ViewModelModule.kt`, `ui/pages/chat/ChatVM.kt` | Drops the `google-services` and `firebase-crashlytics` Gradle plugins, the three Firebase dependencies, the two Koin singletons, the `analytics = get()` injection, the `FirebaseAnalytics` constructor parameter and the 5 `logEvent` calls. 38 lines deleted |
+| `patches/0001-remove-firebase.patch` | `gradle/libs.versions.toml`, `build.gradle.kts`, `app/build.gradle.kts`, `di/AppModule.kt`, `di/ViewModelModule.kt`, `ui/pages/chat/ChatVM.kt` | Drops the `google-services` and `firebase-crashlytics` Gradle plugins, the three Firebase library aliases and dependencies, the two Koin singletons, the `analytics = get()` injection, the `FirebaseAnalytics` constructor parameter and the 5 `logEvent` calls. The version strings under `[versions]` are deliberately left in place — they are inert, and keeping them means an upstream version bump does not break the patch |
 | `patches/0002-disable-update-ping.patch` | `utils/UpdateChecker.kt` | `checkUpdate()` returns immediately instead of calling `updates.rikka-ai.com` |
 
 ### What is deliberately left alone
@@ -80,8 +80,9 @@ Three mechanisms, in order of importance:
 3. **A broken patch is caught before it reaches a build.** The sync dry-runs every patch and
    goes red, naming the file, if one no longer fits the synced code — so you find out from the
    daily run, not from a failed build you paid attention-minutes for. The build repeats the same
-   check, then greps the whole tree for `com.google.firebase` / `com.google.gms` /
-   `google-services`; if anything survives, the run fails and no APK is published.
+   check, then greps the tree for `com.google.firebase` / `com.google.gms` and for the
+   `google-services` plugin in any build script; if anything survives, the run fails and no APK is
+   published.
 
 The intended rhythm is: the sync merges upstream and reports whether the patches still fit → if a
 patch went stale you update it → then you start the build yourself, once.

@@ -1,19 +1,10 @@
-From 4eec7507613b45949c4c9fe05468ad6634bd745e Mon Sep 17 00:00:00 2001
-From: patch <p@x>
-Date: Tue, 24 Nov 2026 11:16:58 +0000
-Subject: [PATCH] Disable the version ping to updates.rikka-ai.com (optional)
-
----
- .../me/rerere/rikkahub/utils/UpdateChecker.kt | 28 ++-----------------
- 1 file changed, 2 insertions(+), 26 deletions(-)
-
 diff --git a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
-index 291268e..615cc09 100644
+index 42e4e4e8..e71ad16a 100644
 --- a/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
 +++ b/app/src/main/java/me/rerere/rikkahub/utils/UpdateChecker.kt
-@@ -35,34 +35,10 @@ class UpdateChecker(
-         initialValue = UiState.Loading,
-     )
+@@ -54,34 +54,10 @@ class UpdateChecker(
+             if (enabled) updateState else flowOf(UiState.Loading)
+         }
  
 +    // De-tracked build: no version ping to updates.rikka-ai.com.
      private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
@@ -48,6 +39,3 @@ index 291268e..615cc09 100644
  
      fun downloadUpdate(context: Context, download: UpdateDownload) {
          runCatching {
--- 
-2.39.5
-
